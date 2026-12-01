@@ -83,6 +83,9 @@ pub fn open_file(frame: &SyscallFrame) -> Result<u64, SyscallError> {
     }
 
     let node = get_vfs().open_file(path.as_str())?;
+    if flags & FD_FLAG_READ as u64 != 0 && !node.attributes.contains(FileAttributes::READ) {
+        return Err(SyscallError::PermissionDenied);
+    }
     if flags & FD_FLAG_WRITE as u64 != 0 && !node.attributes.contains(FileAttributes::WRITE) {
         return Err(SyscallError::PermissionDenied);
     }
@@ -163,6 +166,19 @@ pub fn create_file(frame: &SyscallFrame) -> Result<u64, SyscallError> {
 pub fn delete(frame: &SyscallFrame) -> Result<u64, SyscallError> {
     let path = copy_user_path(frame.arg1 as usize, frame.arg2 as usize)?;
     get_vfs().delete(path.as_str())?;
+
+    Ok(0)
+}
+
+/// SetPermissions(path_ptr, path_len, attributes)
+pub fn set_permissions(frame: &SyscallFrame) -> Result<u64, SyscallError> {
+    let path = copy_user_path(frame.arg1 as usize, frame.arg2 as usize)?;
+    if frame.arg3 & !(FileAttributes::PERMISSIONS.bits() as u64) != 0 {
+        return Err(SyscallError::InvalidArgument);
+    }
+
+    let attributes = FileAttributes::from_bits_truncate(frame.arg3 as u8);
+    get_vfs().set_permissions(path.as_str(), attributes)?;
 
     Ok(0)
 }

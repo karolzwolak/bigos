@@ -160,7 +160,10 @@ const fn file_attributes_from_fat_attributes(fat_attributes: u8) -> FileAttribut
         return FileAttributes::DIR_DEFAULT;
     }
 
-    let mut attributes = FileAttributes::READ;
+    let mut attributes = FileAttributes::empty();
+    if fat_attributes & FatFileAttributes::NoRead as u8 == 0 {
+        attributes = attributes.union(FileAttributes::READ);
+    }
     if fat_attributes & FatFileAttributes::ReadOnly as u8 == 0 {
         attributes = attributes.union(FileAttributes::WRITE);
     }
@@ -169,6 +172,21 @@ const fn file_attributes_from_fat_attributes(fat_attributes: u8) -> FileAttribut
     }
 
     attributes
+}
+
+const fn fat_permission_bits(attributes: FileAttributes) -> u8 {
+    let mut fat_bits = 0;
+    if !attributes.contains(FileAttributes::READ) {
+        fat_bits |= FatFileAttributes::NoRead as u8;
+    }
+    if !attributes.contains(FileAttributes::WRITE) {
+        fat_bits |= FatFileAttributes::ReadOnly as u8;
+    }
+    if attributes.contains(FileAttributes::EXECUTE) {
+        fat_bits |= FatFileAttributes::System as u8;
+    }
+
+    fat_bits
 }
 
 fn read_u32_le(bytes: &[u8], offset: usize) -> u32 {
@@ -946,6 +964,30 @@ impl Fat32Driver {
         name: &str,
     ) -> FileSystemResult<FileNodeHandle> {
         self.create_node(parent_id, name, true)
+    }
+
+    pub fn set_permissions(
+        &mut self,
+        node_id: FileNodeHandle,
+        attributes: FileAttributes,
+    ) -> FileSystemResult<()> {
+        if is_directory(decode_node_id(node_id).attributes) {
+            return Err(FileSystemError::IsDirectory);
+        }
+
+        let parent_cluster = decode_node_id(node_id).parent_cluster;
+        let (mut entry, entry_index) = self.load_entry(node_id)?;
+        let permission_mask = FatFileAttributes::NoRead as u8
+            | FatFileAttributes::ReadOnly as u8
+            | FatFileAttributes::System as u8;
+        let new_attributes =
+            (entry.attributes & !permission_mask) | fat_permission_bits(attributes);
+        if new_attributes == entry.attributes {
+            return Ok(());
+        }
+
+        entry.attributes = new_attributes;
+        self.write_direntry(parent_cluster, entry_index, &entry)
     }
 
     pub fn delete(&mut self, node_id: FileNodeHandle) -> FileSystemResult<()> {

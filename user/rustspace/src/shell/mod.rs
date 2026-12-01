@@ -10,7 +10,7 @@ use crate::{
     ChildPolicy, CpuInfoFlat, DirEntryFlat, FD_FLAG_READ, FD_FLAG_WRITE, File, FileAttributes,
     NO_PARENT_PID, PROCESS_NO_CORE_ASSIGNED, ProcessDetailsFlat, ProcessRunState, SyscallError,
     sys_create_dir, sys_create_file, sys_delete, sys_get_cpu_info, sys_get_process_info,
-    sys_list_dir, sys_shutdown, sys_terminate_process,
+    sys_list_dir, sys_set_permissions, sys_shutdown, sys_terminate_process,
 };
 use core::fmt::Write;
 
@@ -45,6 +45,7 @@ const OPTION_RECURSIVE: &str = "-r";
 const OPTION_ORPHAN: &str = "-o";
 const PATH_SEPARATOR: char = '/';
 const UNPRINTABLE_REPLACEMENT: u8 = b'?';
+const NO_PERMISSIONS_WORD: &str = "_";
 
 const VENDOR_NAMES: [&str; 3] = ["unknown", "Intel", "AMD"];
 /// mirrors the kernel's `CpuFeatureFlags`
@@ -126,6 +127,7 @@ pub enum ShellBuiltin {
     Rm,
     Cp,
     Stat,
+    Fperm,
     Echo,
     Run,
     Term,
@@ -168,6 +170,7 @@ builtin_table! {
     Rm, "rm", "rm [-r] <path>...", "delete files, -r to delete directories with their content";
     Cp, "cp", "cp <file> <target>", "copy a file";
     Stat, "stat", "stat <path>...", "print file details";
+    Fperm, "fperm", "fperm rwx|_ <file>...", "set file permissions from r, w, x, _ for none";
     Echo, "echo", "echo [text]", "print the entered text, echo $? prints the last exit code";
     Run, "run", "run <program> [args]", "start a program, a name without / is looked up in /BIN";
     Term, "term", "term [-o] <pid>", "terminate a process, -o keeps its children alive";
@@ -388,6 +391,7 @@ fn execute_command<O: ShellOutput>(
         ShellBuiltin::Rm => rm(state, args),
         ShellBuiltin::Cp => cp(state, args),
         ShellBuiltin::Stat => do_for_each_path(state, args, |path| stat(path, out)),
+        ShellBuiltin::Fperm => fperm(state, args),
         ShellBuiltin::Echo => {
             echo(args, out);
             Ok(())
@@ -635,6 +639,42 @@ fn cp(state: &ShellState, args: &[&str]) -> Result<(), CommandError> {
                 .map_err(path_error(&target))?;
         }
     }
+}
+
+fn parse_permissions(text: &str) -> Option<FileAttributes> {
+    if text == NO_PERMISSIONS_WORD {
+        return Some(FileAttributes::empty());
+    }
+    if text.is_empty() {
+        return None;
+    }
+
+    let mut permissions = FileAttributes::empty();
+    for character in text.bytes() {
+        let flag = match character {
+            b'r' => FileAttributes::READ,
+            b'w' => FileAttributes::WRITE,
+            b'x' => FileAttributes::EXECUTE,
+            _ => return None,
+        };
+        if permissions.contains(flag) {
+            return None;
+        }
+        permissions |= flag;
+    }
+
+    Some(permissions)
+}
+
+fn fperm(state: &ShellState, args: &[&str]) -> Result<(), CommandError> {
+    let [permissions_text, paths @ ..] = args else {
+        return Err(CommandError::Usage);
+    };
+    let permissions = parse_permissions(permissions_text).ok_or(CommandError::Usage)?;
+
+    do_for_each_path(state, paths, |path| {
+        sys_set_permissions(path.as_str(), permissions).map_err(path_error(path))
+    })
 }
 
 fn write_time<O: ShellOutput>(out: &mut O, label: &str, unix_seconds: u32) {

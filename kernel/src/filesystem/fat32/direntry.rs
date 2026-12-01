@@ -6,7 +6,6 @@ use alloc::string::String;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub enum FatFileAttributes {
-    // TODO: can i use the reserved upper 2 bits for my stuff
     None = 0x00,
     ReadOnly = 0x01,  // reject changes to the file (write, delete, rename)
     Hidden = 0x02,    // listing should hide the file unless -a flag
@@ -14,6 +13,7 @@ pub enum FatFileAttributes {
     VolumeId = 0x08, // indicates that this entry has the volume label of the volume, only one such entry can exist in the root directory
     Directory = 0x10, // indicates that this entry is a directory, otherwise its a file
     Archive = 0x20, // for backup utilities - Set by FAT driver on new creation, or when modifying/renaming the file. The backup utilities able to easily find the file to be backed up and it clears the attribute after the back up process
+    NoRead = 0x40, // reserved by the spec, we use it to deny reads
 }
 
 pub const FIRST_BYTE_IS_EMPTY_FLAG: u8 = 0x00;

@@ -151,6 +151,7 @@ pub enum SyscallNumber {
     CreateFile = 26,
     CreateDir = 27,
     Delete = 28,
+    SetPermissions = 29,
 
     CreateCircularBuffer = 600,
     CreateChannel = 601,
@@ -717,6 +718,7 @@ unsafe fn dispatch_syscall(frame: &mut SyscallFrame) -> Result<u64, SyscallError
         SyscallNumber::WriteFile => file_syscalls::write_file(frame),
         SyscallNumber::CreateFile => file_syscalls::create_file(frame),
         SyscallNumber::Delete => file_syscalls::delete(frame),
+        SyscallNumber::SetPermissions => file_syscalls::set_permissions(frame),
 
         SyscallNumber::StatFile => file_syscalls::stat_file(frame),
         SyscallNumber::ListDir => file_syscalls::list_dir(frame),

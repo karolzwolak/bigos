@@ -44,6 +44,7 @@ pub const SYS_LIST_DIR: u64 = 25;
 pub const SYS_CREATE_FILE: u64 = 26;
 pub const SYS_CREATE_DIR: u64 = 27;
 pub const SYS_DELETE: u64 = 28;
+pub const SYS_SET_PERMISSIONS: u64 = 29;
 
 pub const SYS_CREATE_CIRCULAR_BUFFER: u64 = 600;
 pub const SYS_CREATE_CHANNEL: u64 = 601;
@@ -166,6 +167,7 @@ bitflags::bitflags! {
 
 impl FileAttributes {
     pub const DIR_DEFAULT: Self = Self::READ;
+    pub const PERMISSIONS: Self = Self::READ.union(Self::WRITE).union(Self::EXECUTE);
 }
 
 //NOTE: using a vec to be at least somewhat dynamic with the paths
@@ -1075,6 +1077,20 @@ pub fn sys_create_dir(path: &str) -> Result<(), SyscallError> {
 #[inline(always)]
 pub fn sys_delete(path: &str) -> Result<(), SyscallError> {
     let ret = unsafe { syscall3(SYS_DELETE, path.as_ptr() as u64, path.len() as u64, 0) };
+    syscall_ret_check(ret).map(|_| ())
+}
+
+#[inline(always)]
+pub fn sys_set_permissions(path: &str, permissions: FileAttributes) -> Result<(), SyscallError> {
+    debug_assert!(FileAttributes::PERMISSIONS.contains(permissions));
+    let ret = unsafe {
+        syscall3(
+            SYS_SET_PERMISSIONS,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            permissions.bits() as u64,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
