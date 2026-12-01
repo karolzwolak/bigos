@@ -36,6 +36,7 @@ impl FileAttributes {
     pub const FILE_READONLY: Self = Self::READ;
     pub const FILE_READ_WRITE: Self = Self::READ.union(Self::WRITE);
     pub const FILE_READ_WRITE_EXECUTE: Self = Self::READ.union(Self::WRITE).union(Self::EXECUTE);
+    pub const PERMISSIONS: Self = Self::FILE_READ_WRITE_EXECUTE;
 
     pub const DIR_DEFAULT: Self = Self::READ;
 }
@@ -179,6 +180,20 @@ impl Vfs {
         self.driver.device.flush()?;
 
         self.driver.get_node(node_id)
+    }
+
+    /// only files carry permissions, a directory gives IsDirectory
+    pub fn set_permissions(
+        &mut self,
+        path: &str,
+        attributes: FileAttributes,
+    ) -> FileSystemResult<()> {
+        let node = self.open_file(path)?;
+
+        self.driver.set_permissions(node.node_id, attributes)?;
+        self.driver.device.flush()?;
+
+        Ok(())
     }
 
     pub fn delete(&mut self, path: &str) -> FileSystemResult<()> {

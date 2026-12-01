@@ -4,7 +4,7 @@
 use core::sync::atomic::Ordering;
 use rustspace::{
     FD_FLAG_READ, MAX_ARGC, MAX_ARGV_BYTES, MAX_PROCESS_NAME_LEN, ProcessCreateFlags,
-    ProcessCreateInfo, SYS_CREATE_PROCESS, SyscallError, program_shared_data, sys_create_process,
+    ProcessCreateInfo, SyscallError, SyscallNumber, program_shared_data, sys_create_process,
     sys_exit, sys_get_pid, sys_open_file, sys_yield, syscall1,
 };
 
@@ -26,6 +26,7 @@ const SPAWNEE_NAME: &str = "kid";
 const DETACHED_PATH: &str = "/BIN/treeleaf";
 const MISSING_PATH: &str = "/BIN/missing";
 const TEXT_FILE_PATH: &str = "/HELLO.TXT";
+const NOT_ELF_EXEC_PATH: &str = "/BIN/NOTELF.BIN";
 const DIRECTORY_PATH: &str = "/BIN";
 const INHERITED_FILE_PATH: &str = "/HELLO.TXT";
 
@@ -144,8 +145,13 @@ fn run_path_error_checks() {
         SyscallError::NOT_FOUND,
     );
     expect_error(
-        "spawn of a text file",
+        "spawn of a file without execute permission",
         &ProcessCreateInfo::new(TEXT_FILE_PATH, CHILD_PRIORITY),
+        SyscallError::PERMISSION_DENIED,
+    );
+    expect_error(
+        "spawn of an executable that is no ELF",
+        &ProcessCreateInfo::new(NOT_ELF_EXEC_PATH, CHILD_PRIORITY),
         SyscallError::INVALID_EXECUTABLE,
     );
     expect_error(
@@ -194,7 +200,7 @@ fn run_info_error_checks() {
         SyscallError::INVALID_ARGUMENT,
     );
 
-    let info_ret = unsafe { syscall1(SYS_CREATE_PROCESS, KERNEL_SPACE_POINTER) };
+    let info_ret = unsafe { syscall1(SyscallNumber::CreateProcess, KERNEL_SPACE_POINTER) };
     check(
         "spawn with the info in kernel space",
         info_ret == SyscallError::INVALID_PTR.0.wrapping_neg(),

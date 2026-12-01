@@ -2,8 +2,8 @@ use core::cmp::min;
 use core::sync::atomic::{AtomicU32, Ordering, fence};
 
 use crate::{
-    SYS_CLOSE_CHANNEL, SYS_CREATE_CHANNEL, SyscallError, USER_STACK_TOP, sys_futex_wait,
-    sys_futex_wake, sys_write, syscall_ret_check, syscall1, syscall2,
+    SyscallError, SyscallNumber, USER_STACK_TOP, sys_futex_wait, sys_futex_wake, sys_write,
+    syscall_ret_check, syscall1, syscall2,
 };
 
 pub const PAGE_SIZE: usize = 4096;
@@ -86,7 +86,7 @@ pub fn sys_create_channel(data_size_bytes: usize) -> Result<ChannelInfo, Syscall
     let mut info = ChannelInfo::default();
     let ret = unsafe {
         syscall2(
-            SYS_CREATE_CHANNEL,
+            SyscallNumber::CreateChannel,
             data_size_bytes as u64,
             &mut info as *mut ChannelInfo as u64,
         )
@@ -98,7 +98,8 @@ pub fn sys_create_channel(data_size_bytes: usize) -> Result<ChannelInfo, Syscall
 /// Unmaps the channel from the caller. The peer sees it closed
 #[inline(always)]
 pub fn sys_close_channel(channel_id: u16) -> Result<(), SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_CLOSE_CHANNEL, channel_id as u64) }).map(|_| ())
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::CloseChannel, channel_id as u64) })
+        .map(|_| ())
 }
 
 /// Result of ChannelReader::check_readable

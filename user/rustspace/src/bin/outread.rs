@@ -7,7 +7,7 @@ use rustspace::channel::{
     STDOUT_CHANNEL_DATA_SIZE_BYTES, sys_close_channel, sys_create_channel,
 };
 use rustspace::{
-    ProcessCreateFlags, ProcessCreateInfo, SYS_CREATE_CHANNEL, SyscallError, program_shared_data,
+    ProcessCreateFlags, ProcessCreateInfo, SyscallError, SyscallNumber, program_shared_data,
     sys_create_process, sys_exit, sys_yield, syscall2,
 };
 
@@ -117,7 +117,13 @@ fn check_invalid_requests() {
             == Some(SyscallError::INVALID_ARGUMENT),
     );
 
-    let ret = unsafe { syscall2(SYS_CREATE_CHANNEL, PAGE_SIZE as u64, KERNEL_SPACE_POINTER) };
+    let ret = unsafe {
+        syscall2(
+            SyscallNumber::CreateChannel,
+            PAGE_SIZE as u64,
+            KERNEL_SPACE_POINTER,
+        )
+    };
     check(
         "create with a kernel info pointer",
         ret == SyscallError::INVALID_PTR.0.wrapping_neg(),

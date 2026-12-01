@@ -1,4 +1,5 @@
 use crate::filesystem::fat32::direntry::{MAX_EXT_LENGTH, MAX_NAME_LENGTH};
+use crate::filesystem::vfs::FileAttributes;
 use crate::filesystem::{FileNode, FileType, get_vfs};
 use crate::process::process_manager::PROCESS_MANAGER;
 use crate::process::syscall::{SyscallError, SyscallFrame};
@@ -21,7 +22,9 @@ pub struct StatFlat {
     pub name: [u8; FS_NAME_LEN],
     pub name_len: u8,
     pub is_dir: u8,
-    pub padding: [u8; 6],
+    /// `FileAttributes` bits
+    pub attributes: u8,
+    pub padding: [u8; 5],
     pub size: u64,
     pub created_time: u32,
     pub modified_time: u32,
@@ -47,7 +50,8 @@ impl StatFlat {
             name,
             name_len: name_len as u8,
             is_dir: (node.file_type == FileType::Directory) as u8,
-            padding: [0; 6],
+            attributes: node.attributes.bits(),
+            padding: [0; 5],
             size: node.size as u64,
             created_time: node.created_time,
             modified_time: node.modified_time,
@@ -79,6 +83,12 @@ pub fn open_file(frame: &SyscallFrame) -> Result<u64, SyscallError> {
     }
 
     let node = get_vfs().open_file(path.as_str())?;
+    if flags & FD_FLAG_READ as u64 != 0 && !node.attributes.contains(FileAttributes::READ) {
+        return Err(SyscallError::PermissionDenied);
+    }
+    if flags & FD_FLAG_WRITE as u64 != 0 && !node.attributes.contains(FileAttributes::WRITE) {
+        return Err(SyscallError::PermissionDenied);
+    }
 
     let mut process_manager = PROCESS_MANAGER.lock();
     let process = process_manager
@@ -156,6 +166,19 @@ pub fn create_file(frame: &SyscallFrame) -> Result<u64, SyscallError> {
 pub fn delete(frame: &SyscallFrame) -> Result<u64, SyscallError> {
     let path = copy_user_path(frame.arg1 as usize, frame.arg2 as usize)?;
     get_vfs().delete(path.as_str())?;
+
+    Ok(0)
+}
+
+/// SetPermissions(path_ptr, path_len, attributes)
+pub fn set_permissions(frame: &SyscallFrame) -> Result<u64, SyscallError> {
+    let path = copy_user_path(frame.arg1 as usize, frame.arg2 as usize)?;
+    if frame.arg3 & !(FileAttributes::PERMISSIONS.bits() as u64) != 0 {
+        return Err(SyscallError::InvalidArgument);
+    }
+
+    let attributes = FileAttributes::from_bits_truncate(frame.arg3 as u8);
+    get_vfs().set_permissions(path.as_str(), attributes)?;
 
     Ok(0)
 }
