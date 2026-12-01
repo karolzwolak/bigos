@@ -8,9 +8,9 @@ use rustspace::fe::FileExplorer;
 use rustspace::fs::path::FsPath;
 use rustspace::gfx::surface::UserSurface;
 use rustspace::{
-    ArgSlice, Args, EventReader, SYS_FOCUS_WINDOW, WindowInfo, sys_create_window,
-    sys_destroy_window, sys_exit, sys_get_window_info, sys_get_window_size, sys_map_window_buffer,
-    sys_present_window, sys_wait_for_input, syscall1,
+    ArgSlice, Args, EventReader, SyscallNumber, WindowInfo, sys_create_window, sys_destroy_window,
+    sys_exit, sys_get_window_info, sys_get_window_size, sys_map_window_buffer, sys_present_window,
+    sys_wait_for_input, syscall1,
 };
 
 const WINDOW_WIDTH_PX: u32 = 640;
@@ -70,7 +70,7 @@ extern "C" fn fe_main(argc: usize, argv: *const ArgSlice) -> ! {
     };
     debug_assert!(width == window_info.width && height == window_info.height);
 
-    unsafe { syscall1(SYS_FOCUS_WINDOW, window_id as u64) };
+    unsafe { syscall1(SyscallNumber::FocusWindow, window_id as u64) };
 
     let pixels_second = ((pixels as u64) + window_info.front_buffer_offset) as *mut u32;
     let mut surface = unsafe { UserSurface::new(pixels, pixels_second, width, height) };

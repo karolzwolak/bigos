@@ -58,7 +58,7 @@ pub extern "C" fn main() -> ! {
         pixels_second
     );
 
-    unsafe { rustspace::syscall1(rustspace::SYS_FOCUS_WINDOW, window_id as u64) };
+    unsafe { rustspace::syscall1(rustspace::SyscallNumber::FocusWindow, window_id as u64) };
 
     let scrollback = {
         let page_flags =

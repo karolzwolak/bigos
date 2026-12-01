@@ -4,7 +4,7 @@
 use core::sync::atomic::Ordering;
 use rustspace::{
     FD_FLAG_READ, MAX_ARGC, MAX_ARGV_BYTES, MAX_PROCESS_NAME_LEN, ProcessCreateFlags,
-    ProcessCreateInfo, SYS_CREATE_PROCESS, SyscallError, program_shared_data, sys_create_process,
+    ProcessCreateInfo, SyscallError, SyscallNumber, program_shared_data, sys_create_process,
     sys_exit, sys_get_pid, sys_open_file, sys_yield, syscall1,
 };
 
@@ -200,7 +200,7 @@ fn run_info_error_checks() {
         SyscallError::INVALID_ARGUMENT,
     );
 
-    let info_ret = unsafe { syscall1(SYS_CREATE_PROCESS, KERNEL_SPACE_POINTER) };
+    let info_ret = unsafe { syscall1(SyscallNumber::CreateProcess, KERNEL_SPACE_POINTER) };
     check(
         "spawn with the info in kernel space",
         info_ret == SyscallError::INVALID_PTR.0.wrapping_neg(),

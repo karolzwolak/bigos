@@ -6,7 +6,7 @@ use core::arch::x86_64::_rdtsc;
 use core::mem::{offset_of, size_of};
 use core::sync::atomic::Ordering;
 use rustspace::{
-    CpuInfoFlat, SYS_GET_PID, SYS_YIELD, program_shared_data, sys_exit, sys_get_cpu_info,
+    CpuInfoFlat, SyscallNumber, program_shared_data, sys_exit, sys_get_cpu_info,
     sys_get_handoff_count, sys_get_pid, sys_write, sys_yield,
 };
 
@@ -374,7 +374,7 @@ fn observed_rax() -> u64 {
 }
 
 fn probe_get_pid(pid: u64) {
-    prepare_expected(pid, SYS_GET_PID);
+    prepare_expected(pid, SyscallNumber::GetPID as u64);
     unsafe { probe_syscall() };
 
     if count_lost_registers(b"sysret lost", SYSCALL_PRESERVED_GPRS) != 0 {
@@ -389,7 +389,7 @@ fn probe_get_pid(pid: u64) {
 }
 
 fn probe_yield(pid: u64) {
-    prepare_expected(pid, SYS_YIELD);
+    prepare_expected(pid, SyscallNumber::Yield as u64);
     unsafe { probe_syscall() };
 
     if count_lost_registers(b"yield lost", SYSCALL_PRESERVED_GPRS) != 0 {

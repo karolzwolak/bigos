@@ -3,10 +3,10 @@
 
 use core::sync::atomic::Ordering;
 use rustspace::{
-    DirEntryFlat, FD_FLAG_READ, FD_FLAG_WRITE, File, MAX_OPEN_FILES, SYS_CREATE_DIR, SYS_LIST_DIR,
-    SYS_STAT_FILE, StatFlat, SyscallError, program_shared_data, sys_close_file, sys_create_dir,
-    sys_create_file, sys_delete, sys_exit, sys_list_dir, sys_open_file, sys_read_file_at,
-    sys_stat_file, syscall3, syscall6,
+    DirEntryFlat, FD_FLAG_READ, FD_FLAG_WRITE, File, MAX_OPEN_FILES, StatFlat, SyscallError,
+    SyscallNumber, program_shared_data, sys_close_file, sys_create_dir, sys_create_file,
+    sys_delete, sys_exit, sys_list_dir, sys_open_file, sys_read_file_at, sys_stat_file, syscall3,
+    syscall6,
 };
 
 // Indexes into the shared test counters, the kernel tests use the same values
@@ -629,16 +629,21 @@ fn test_invalid_pointers() {
         unsafe {
             check(
                 "stat with a bad path pointer",
-                invalid_ptr_result(syscall3(SYS_STAT_FILE, bad_pointer, length, path_ptr)),
+                invalid_ptr_result(syscall3(
+                    SyscallNumber::StatFile,
+                    bad_pointer,
+                    length,
+                    path_ptr,
+                )),
             );
             check(
                 "create dir with a bad path pointer",
-                invalid_ptr_result(syscall3(SYS_CREATE_DIR, bad_pointer, length, 0)),
+                invalid_ptr_result(syscall3(SyscallNumber::CreateDir, bad_pointer, length, 0)),
             );
             check(
                 "list with a bad path pointer",
                 invalid_ptr_result(syscall6(
-                    SYS_LIST_DIR,
+                    SyscallNumber::ListDir,
                     bad_pointer,
                     length,
                     entries_ptr,
@@ -649,12 +654,17 @@ fn test_invalid_pointers() {
             );
             check(
                 "stat with a bad out pointer",
-                invalid_ptr_result(syscall3(SYS_STAT_FILE, path_ptr, path_len, bad_pointer)),
+                invalid_ptr_result(syscall3(
+                    SyscallNumber::StatFile,
+                    path_ptr,
+                    path_len,
+                    bad_pointer,
+                )),
             );
             check(
                 "list with a bad out pointer",
                 invalid_ptr_result(syscall6(
-                    SYS_LIST_DIR,
+                    SyscallNumber::ListDir,
                     path_ptr,
                     path_len,
                     bad_pointer,
@@ -670,7 +680,7 @@ fn test_invalid_pointers() {
     // SAFETY: as above
     let straddling_list = unsafe {
         syscall6(
-            SYS_LIST_DIR,
+            SyscallNumber::ListDir,
             path_ptr,
             path_len,
             STRADDLING_USER_POINTER,

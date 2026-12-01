@@ -5,7 +5,7 @@ use core::arch::asm;
 use core::arch::x86_64::_rdtsc;
 use core::mem::offset_of;
 use rustspace::{
-    CpuInfoFlat, SYS_YIELD, sys_exit, sys_get_cpu_info, sys_get_handoff_count, sys_get_pid,
+    CpuInfoFlat, SyscallNumber, sys_exit, sys_get_cpu_info, sys_get_handoff_count, sys_get_pid,
     sys_write, sys_yield,
 };
 
@@ -300,7 +300,7 @@ unsafe fn yield_with_loaded_fpu(expected_bank: *const FpuBank, actual_bank: *mut
             mxcsr_offset = const MXCSR_OFFSET,
             fcw_offset = const FCW_OFFSET,
             defaults = sym DEFAULT_FPU_BANK,
-            inout("rax") SYS_YIELD => _,
+            inout("rax") SyscallNumber::Yield as u64 => _,
             inout("rdi") actual_bank => _,
             inout("rsi") expected_bank => _,
             out("rcx") _,

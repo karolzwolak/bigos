@@ -17,52 +17,61 @@ pub mod job;
 pub mod shell;
 pub mod terminal;
 
-pub const SYS_CREATE_PROCESS: u64 = 0;
-pub const SYS_TERMINATE_PROCESS: u64 = 1;
-pub const SYS_WRITE: u64 = 2;
-pub const SYS_READ: u64 = 3;
-pub const SYS_GET_LINE: u64 = 4;
-pub const SYS_ALLOCATE: u64 = 5;
-pub const SYS_LIST_PROCESSES: u64 = 6;
-pub const SYS_WAIT_PROCESS: u64 = 7;
-pub const SYS_LOAD_FILE: u64 = 8;
-pub const SYS_UNLOAD_FILE: u64 = 9;
-pub const SYS_CREATE_WINDOW: u64 = 10;
-pub const SYS_DESTROY_WINDOW: u64 = 11;
-pub const SYS_MAP_WINDOW_BUFFER: u64 = 12;
-pub const SYS_PRESENT_WINDOW: u64 = 13;
-pub const SYS_GET_WINDOW_SIZE: u64 = 14;
-pub const SYS_FOCUS_WINDOW: u64 = 15;
-pub const SYS_GET_WINDOW_INFO: u64 = 16;
+#[repr(u64)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyscallNumber {
+    CreateProcess = 0,
+    TerminateProcess,
+    Write,
+    Read,
+    GetLine,
+    Allocate,
+    ListProcesses,
+    WaitProcess,
+    LoadFile,
+    UnloadFile,
 
-pub const SYS_OPEN_FILE: u64 = 20;
-pub const SYS_CLOSE_FILE: u64 = 21;
-pub const SYS_READ_FILE: u64 = 22;
-pub const SYS_WRITE_FILE: u64 = 23;
-pub const SYS_STAT_FILE: u64 = 24;
-pub const SYS_LIST_DIR: u64 = 25;
-pub const SYS_CREATE_FILE: u64 = 26;
-pub const SYS_CREATE_DIR: u64 = 27;
-pub const SYS_DELETE: u64 = 28;
-pub const SYS_SET_PERMISSIONS: u64 = 29;
+    CreateWindow,
+    DestroyWindow,
+    MapWindowBuffer,
+    PresentWindow,
+    GetWindowSize,
+    FocusWindow,
+    GetWindowInfo,
 
-pub const SYS_CREATE_CIRCULAR_BUFFER: u64 = 600;
-pub const SYS_CREATE_CHANNEL: u64 = 601;
-pub const SYS_CLOSE_CHANNEL: u64 = 602;
+    OpenFile,
+    CloseFile,
+    ReadFile,
+    WriteFile,
+    StatFile,
+    ListDir,
+    CreateFile,
+    CreateDir,
+    Delete,
+    SetPermissions,
 
-pub const SYS_GET_CPU_INFO: u64 = 970;
-pub const SYS_SHUTDOWN: u64 = 980;
+    CreateCircularBuffer,
+    CreateChannel,
+    CloseChannel,
 
-pub const SYS_SLEEP_MS: u64 = 990;
-pub const SYS_WAIT_FOR_INPUT: u64 = 991;
-pub const SYS_FUTEX_WAIT: u64 = 992;
-pub const SYS_FUTEX_WAKE: u64 = 993;
-pub const SYS_GET_HANDOFF_COUNT: u64 = 995;
-pub const SYS_GET_PROCESS_INFO: u64 = 996;
-pub const SYS_YIELD: u64 = 998;
-pub const SYS_EXIT: u64 = 999;
-pub const SYS_GET_PID: u64 = 997;
-pub const SYS_ECHO: u64 = SYS_GET_PID;
+    SleepMs,
+    WaitForInput,
+    FutexWait,
+    FutexWake,
+
+    GetCpuInfo,
+    Shutdown,
+    GetHandoffCount,
+    GetProcessInfo,
+    GetPID,
+    Yield,
+    Exit,
+}
+
+impl SyscallNumber {
+    pub const LAST_DEFINED_SYSCALL: Self = Self::Exit;
+    pub const ECHO: Self = Self::GetPID;
+}
 
 pub const SYSCALL_NOT_IMPLEMENTED: u64 = 6u64.wrapping_neg();
 
@@ -351,13 +360,21 @@ impl CpuInfoFlat {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall6(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
+pub unsafe fn syscall6(
+    num: SyscallNumber,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+) -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
             "mov r10, rcx",
             "syscall",
-            inout("rax") num => ret,
+            inout("rax") num as u64 => ret,
             in("rdi") a1,
             in("rsi") a2,
             in("rdx") a3,
@@ -378,7 +395,7 @@ pub unsafe fn syscall6(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall1(num: u64, a1: u64) -> u64 {
+pub unsafe fn syscall1(num: SyscallNumber, a1: u64) -> u64 {
     unsafe { syscall6(num, a1, 0, 0, 0, 0, 0) }
 }
 
@@ -387,7 +404,7 @@ pub unsafe fn syscall1(num: u64, a1: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall2(num: u64, a1: u64, a2: u64) -> u64 {
+pub unsafe fn syscall2(num: SyscallNumber, a1: u64, a2: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, 0, 0, 0, 0) }
 }
 
@@ -396,7 +413,7 @@ pub unsafe fn syscall2(num: u64, a1: u64, a2: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall3(num: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+pub unsafe fn syscall3(num: SyscallNumber, a1: u64, a2: u64, a3: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, 0, 0, 0) }
 }
 
@@ -405,7 +422,7 @@ pub unsafe fn syscall3(num: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall4(num: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+pub unsafe fn syscall4(num: SyscallNumber, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, a4, 0, 0) }
 }
 
@@ -414,7 +431,7 @@ pub unsafe fn syscall4(num: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall5(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+pub unsafe fn syscall5(num: SyscallNumber, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, a4, a5, 0) }
 }
 
@@ -423,7 +440,7 @@ pub unsafe fn syscall5(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) ->
 /// `buf` must be valid for reads of `count` bytes.
 #[inline(always)]
 pub unsafe fn sys_write(fd: u64, buf: *const u8, count: usize) -> i64 {
-    unsafe { syscall3(SYS_WRITE, fd, buf as u64, count as u64) as i64 }
+    unsafe { syscall3(SyscallNumber::Write, fd, buf as u64, count as u64) as i64 }
 }
 
 /// Exits and kills every child
@@ -434,8 +451,8 @@ pub fn sys_exit(code: i32) -> ! {
 
 #[inline(always)]
 pub fn sys_exit_with_policy(code: i32, child_policy: ChildPolicy) -> ! {
-    unsafe { syscall2(SYS_EXIT, code as u64, child_policy as u64) };
-    unreachable!("SYS_EXIT returned")
+    unsafe { syscall2(SyscallNumber::Exit, code as u64, child_policy as u64) };
+    unreachable!("SyscallNumber::Exit returned")
 }
 
 /// Allowed on itself and on its own children, never on bigproc
@@ -447,7 +464,7 @@ pub fn sys_terminate_process(
 ) -> Result<(), SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_TERMINATE_PROCESS,
+            SyscallNumber::TerminateProcess,
             pid as u64,
             exit_code as u64,
             child_policy as u64,
@@ -459,19 +476,19 @@ pub fn sys_terminate_process(
 
 #[inline(always)]
 pub fn sys_yield() {
-    unsafe { syscall1(SYS_YIELD, 0) };
+    unsafe { syscall1(SyscallNumber::Yield, 0) };
 }
 
 /// Blocks the calling process for at least `duration_ms`, it uses no cpu meanwhile
 #[inline(always)]
 pub fn sys_sleep_ms(duration_ms: u64) {
-    unsafe { syscall1(SYS_SLEEP_MS, duration_ms) };
+    unsafe { syscall1(SyscallNumber::SleepMs, duration_ms) };
 }
 
 /// Blocks until one of the windows of the calling process has an input event waiting
 #[inline(always)]
 pub fn sys_wait_for_input() {
-    unsafe { syscall1(SYS_WAIT_FOR_INPUT, 0) };
+    unsafe { syscall1(SyscallNumber::WaitForInput, 0) };
 }
 
 /// Blocks while `*word == expected`, returns when a FutexWake happened and the word differs
@@ -481,35 +498,35 @@ pub fn sys_wait_for_input() {
 /// `word` must be valid for reads.
 #[inline(always)]
 pub unsafe fn sys_futex_wait(word: *const u32, expected: u32) {
-    unsafe { syscall2(SYS_FUTEX_WAIT, word as u64, expected as u64) };
+    unsafe { syscall2(SyscallNumber::FutexWait, word as u64, expected as u64) };
 }
 
 #[inline(always)]
 pub fn sys_futex_wake() {
-    unsafe { syscall1(SYS_FUTEX_WAKE, 0) };
+    unsafe { syscall1(SyscallNumber::FutexWake, 0) };
 }
 
 #[inline(always)]
 pub fn sys_get_pid() -> usize {
-    unsafe { syscall1(SYS_GET_PID, 0) as usize }
+    unsafe { syscall1(SyscallNumber::GetPID, 0) as usize }
 }
 
 /// Returns how many runs of the calling thread began right after another thread ran on that
 /// core, a growing count proves its registers and fpu state went through the save areas
 #[inline(always)]
 pub fn sys_get_handoff_count() -> u64 {
-    unsafe { syscall1(SYS_GET_HANDOFF_COUNT, 0) }
+    unsafe { syscall1(SyscallNumber::GetHandoffCount, 0) }
 }
 
 #[inline(always)]
 pub fn sys_echo(val: u64) -> u64 {
-    unsafe { syscall1(SYS_ECHO, val) }
+    unsafe { syscall1(SyscallNumber::ECHO, val) }
 }
 
 /// Returns the base address of the allocated region.
 #[inline(always)]
 pub fn sys_allocate(size: usize) -> Result<u64, SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_ALLOCATE, size as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::Allocate, size as u64) })
 }
 
 /// Mirrors the kernel limits of CreateProcess
@@ -612,7 +629,12 @@ impl<'a> ProcessCreateInfo<'a> {
 /// Starts a child process, returns its pid
 #[inline(always)]
 pub fn sys_create_process(info: &ProcessCreateInfo) -> Result<u32, SyscallError> {
-    let ret = unsafe { syscall1(SYS_CREATE_PROCESS, info as *const ProcessCreateInfo as u64) };
+    let ret = unsafe {
+        syscall1(
+            SyscallNumber::CreateProcess,
+            info as *const ProcessCreateInfo as u64,
+        )
+    };
 
     syscall_ret_check(ret).map(|pid| pid as u32)
 }
@@ -657,7 +679,7 @@ pub fn sys_list_processes(
     let byte_len = core::mem::size_of_val(out_entries);
     let ret = unsafe {
         syscall3(
-            SYS_LIST_PROCESSES,
+            SyscallNumber::ListProcesses,
             out_entries.as_mut_ptr() as u64,
             byte_len as u64,
             start_index as u64,
@@ -671,7 +693,7 @@ pub fn sys_list_processes(
 /// returns the exit code of the child
 #[inline(always)]
 pub fn sys_wait_process(pid: u32) -> Result<i32, SyscallError> {
-    let ret = unsafe { syscall1(SYS_WAIT_PROCESS, pid as u64) };
+    let ret = unsafe { syscall1(SyscallNumber::WaitProcess, pid as u64) };
 
     syscall_ret_check(ret).map(|exit_code| exit_code as u32 as i32)
 }
@@ -774,7 +796,7 @@ pub fn sys_get_process_info(
 ) -> Result<(), SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_GET_PROCESS_INFO,
+            SyscallNumber::GetProcessInfo,
             pid as u64,
             out_details as *mut ProcessDetailsFlat as u64,
             core::mem::size_of::<ProcessDetailsFlat>() as u64,
@@ -786,7 +808,7 @@ pub fn sys_get_process_info(
 
 #[inline(always)]
 pub fn sys_shutdown() -> SyscallError {
-    let ret = unsafe { syscall1(SYS_SHUTDOWN, 0) };
+    let ret = unsafe { syscall1(SyscallNumber::Shutdown, 0) };
 
     match syscall_ret_check(ret) {
         Ok(_) => SyscallError::IO_ERROR,
@@ -854,7 +876,7 @@ impl Args {
 pub fn sys_create_window(width: u32, height: u32, x: i32, y: i32) -> Result<u32, SyscallError> {
     let ret = unsafe {
         syscall6(
-            SYS_CREATE_WINDOW,
+            SyscallNumber::CreateWindow,
             width as u64,
             height as u64,
             x as u64,
@@ -872,14 +894,14 @@ pub fn sys_create_window(width: u32, height: u32, x: i32, y: i32) -> Result<u32,
 /// them.
 #[inline(always)]
 pub unsafe fn sys_destroy_window(window_id: u32) {
-    unsafe { syscall1(SYS_DESTROY_WINDOW, window_id as u64) };
+    unsafe { syscall1(SyscallNumber::DestroyWindow, window_id as u64) };
 }
 
 /// Map the back buffer of a kernel window into this process's address space.
 /// Returns a pointer to the first pixel (XRGB8888 u32 array).
 #[inline(always)]
 pub fn sys_map_window_buffer(window_id: u32) -> Result<*mut u32, SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_MAP_WINDOW_BUFFER, window_id as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::MapWindowBuffer, window_id as u64) })
         .map(|addr| addr as *mut u32)
 }
 
@@ -887,13 +909,13 @@ pub fn sys_map_window_buffer(window_id: u32) -> Result<*mut u32, SyscallError> {
 /// Returns once the compositor swapped it in, the other buffer is then the back buffer
 #[inline(always)]
 pub fn sys_present_window(window_id: u32) {
-    unsafe { syscall1(SYS_PRESENT_WINDOW, window_id as u64) };
+    unsafe { syscall1(SyscallNumber::PresentWindow, window_id as u64) };
 }
 
 /// Returns (width, height) of the window.
 #[inline(always)]
 pub fn sys_get_window_size(window_id: u32) -> Result<(u32, u32), SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_GET_WINDOW_SIZE, window_id as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::GetWindowSize, window_id as u64) })
         .map(|packed| ((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32))
 }
 
@@ -901,7 +923,7 @@ pub fn sys_get_window_size(window_id: u32) -> Result<(u32, u32), SyscallError> {
 pub fn sys_open_file(path: &str, flags: u8) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_OPEN_FILE,
+            SyscallNumber::OpenFile,
             path.as_ptr() as u64,
             path.len() as u64,
             flags as u64,
@@ -912,7 +934,7 @@ pub fn sys_open_file(path: &str, flags: u8) -> Result<usize, SyscallError> {
 
 #[inline(always)]
 pub fn sys_close_file(fd: usize) -> Result<(), SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_CLOSE_FILE, fd as u64) }).map(|_| ())
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::CloseFile, fd as u64) }).map(|_| ())
 }
 
 /// Reads up to buf.len() bytes from an open fd starting at offset_bytes,
@@ -925,7 +947,7 @@ pub fn sys_read_file_at(
 ) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall4(
-            SYS_READ_FILE,
+            SyscallNumber::ReadFile,
             fd as u64,
             offset_bytes as u64,
             buf.as_mut_ptr() as u64,
@@ -941,7 +963,7 @@ pub fn sys_read_file_at(
 pub fn sys_write_file(fd: usize, offset_bytes: usize, buf: &[u8]) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall4(
-            SYS_WRITE_FILE,
+            SyscallNumber::WriteFile,
             fd as u64,
             offset_bytes as u64,
             buf.as_ptr() as u64,
@@ -1001,7 +1023,7 @@ impl Drop for File {
 pub fn sys_stat_file(path: &str, out_stat: &mut StatFlat) -> Result<(), SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_STAT_FILE,
+            SyscallNumber::StatFile,
             path.as_ptr() as u64,
             path.len() as u64,
             out_stat as *mut StatFlat as u64,
@@ -1018,7 +1040,7 @@ pub fn sys_create_circular_buffer(
 ) -> bool {
     let ret = unsafe {
         syscall3(
-            SYS_CREATE_CIRCULAR_BUFFER,
+            SyscallNumber::CreateCircularBuffer,
             size as u64,
             page_flags.bits(),
             out_buffer_info as *mut CircularBufferInfo as u64,
@@ -1031,7 +1053,7 @@ pub fn sys_create_circular_buffer(
 pub fn sys_get_window_info(window_id: u32, out_info: &mut WindowInfo) -> bool {
     let ret = unsafe {
         syscall2(
-            SYS_GET_WINDOW_INFO,
+            SyscallNumber::GetWindowInfo,
             window_id as u64,
             out_info as *mut WindowInfo as u64,
         )
@@ -1050,7 +1072,7 @@ pub fn sys_list_dir(
     let byte_len = core::mem::size_of_val(out_entries);
     let ret = unsafe {
         syscall6(
-            SYS_LIST_DIR,
+            SyscallNumber::ListDir,
             path.as_ptr() as u64,
             path.len() as u64,
             out_entries.as_mut_ptr() as u64,
@@ -1064,19 +1086,40 @@ pub fn sys_list_dir(
 
 #[inline(always)]
 pub fn sys_create_file(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_CREATE_FILE, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::CreateFile,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
 #[inline(always)]
 pub fn sys_create_dir(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_CREATE_DIR, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::CreateDir,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
 #[inline(always)]
 pub fn sys_delete(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_DELETE, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::Delete,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
@@ -1085,7 +1128,7 @@ pub fn sys_set_permissions(path: &str, permissions: FileAttributes) -> Result<()
     debug_assert!(FileAttributes::PERMISSIONS.contains(permissions));
     let ret = unsafe {
         syscall3(
-            SYS_SET_PERMISSIONS,
+            SyscallNumber::SetPermissions,
             path.as_ptr() as u64,
             path.len() as u64,
             permissions.bits() as u64,
@@ -1098,7 +1141,7 @@ pub fn sys_set_permissions(path: &str, permissions: FileAttributes) -> Result<()
 pub fn sys_get_cpu_info(out_info: &mut CpuInfoFlat) -> bool {
     let ret = unsafe {
         syscall2(
-            SYS_GET_CPU_INFO,
+            SyscallNumber::GetCpuInfo,
             out_info as *mut CpuInfoFlat as u64,
             core::mem::size_of::<CpuInfoFlat>() as u64,
         )

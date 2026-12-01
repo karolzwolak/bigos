@@ -122,53 +122,59 @@ impl SyscallError {
 }
 
 #[repr(u64)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyscallNumber {
     CreateProcess = 0,
-    TerminateProcess = 1,
-    Write = 2,
-    Read = 3,
-    GetLine = 4,
-    Allocate = 5,
-    ListProcesses = 6,
-    WaitProcess = 7,
-    LoadFile = 8,
-    UnloadFile = 9,
-    CreateWindow = 10,
-    DestroyWindow = 11,
-    MapWindowBuffer = 12,
-    PresentWindow = 13,
-    GetWindowSize = 14,
-    FocusWindow = 15,
-    GetWindowInfo = 16,
-    // Filesystem syscalls
-    OpenFile = 20,
-    CloseFile = 21,
-    ReadFile = 22,
-    WriteFile = 23,
-    StatFile = 24,
-    ListDir = 25,
-    CreateFile = 26,
-    CreateDir = 27,
-    Delete = 28,
-    SetPermissions = 29,
+    TerminateProcess,
+    Write,
+    Read,
+    GetLine,
+    Allocate,
+    ListProcesses,
+    WaitProcess,
+    LoadFile,
+    UnloadFile,
 
-    CreateCircularBuffer = 600,
-    CreateChannel = 601,
-    CloseChannel = 602,
+    CreateWindow,
+    DestroyWindow,
+    MapWindowBuffer,
+    PresentWindow,
+    GetWindowSize,
+    FocusWindow,
+    GetWindowInfo,
 
-    SleepMs = 990,
-    WaitForInput = 991,
-    FutexWait = 992,
-    FutexWake = 993,
+    OpenFile,
+    CloseFile,
+    ReadFile,
+    WriteFile,
+    StatFile,
+    ListDir,
+    CreateFile,
+    CreateDir,
+    Delete,
+    SetPermissions,
 
-    GetCpuInfo = 970,
-    Shutdown = 980,
-    GetHandoffCount = 995,
-    GetProcessInfo = 996,
-    GetPID = 997,
-    Yield = 998,
-    Exit = 999,
+    CreateCircularBuffer,
+    CreateChannel,
+    CloseChannel,
+
+    SleepMs,
+    WaitForInput,
+    FutexWait,
+    FutexWake,
+
+    GetCpuInfo,
+    Shutdown,
+    GetHandoffCount,
+    GetProcessInfo,
+    GetPID,
+    Yield,
+    Exit,
+}
+
+impl SyscallNumber {
+    /// NOTE: Keep in sync with the last variant when adding syscalls
+    pub const LAST_DEFINED_SYSCALL: Self = Self::Exit;
 }
 
 /// Reached through GS after swapgs, the offsets are used by syscall_handler
@@ -314,6 +320,11 @@ unsafe extern "C" fn handle_syscall_inner(frame: *mut SyscallFrame) -> u64 {
 }
 
 unsafe fn dispatch_syscall(frame: &mut SyscallFrame) -> Result<u64, SyscallError> {
+    if frame.syscall_num > SyscallNumber::LAST_DEFINED_SYSCALL as u64 {
+        return Err(SyscallError::SyscallNotFound);
+    }
+
+    // SAFETY: the discriminants are contiguous from 0 and the number was range checked above
     let syscall = unsafe { core::mem::transmute::<u64, SyscallNumber>(frame.syscall_num) };
 
     match syscall {
