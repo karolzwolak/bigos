@@ -3,9 +3,9 @@
 
 use core::sync::atomic::Ordering;
 use rustspace::{
-    BIGPROC_PID, ChildPolicy, ProcessCreateInfo, SYS_EXIT, SYS_TERMINATE_PROCESS, SyscallError,
-    program_shared_data, sys_create_process, sys_exit, sys_exit_with_policy, sys_sleep_ms,
-    sys_terminate_process, syscall2, syscall3,
+    BIGPROC_PID, ChildPolicy, ProcessCreateInfo, SyscallError, SyscallNumber, program_shared_data,
+    sys_create_process, sys_exit, sys_exit_with_policy, sys_sleep_ms, sys_terminate_process,
+    syscall2, syscall3,
 };
 
 // Indexes into the shared test counters, test_user_proctree and treeleaf use the same values
@@ -71,7 +71,7 @@ fn run_policy_checks(leaf_pid: u32) {
 
     let terminate_ret = unsafe {
         syscall3(
-            SYS_TERMINATE_PROCESS,
+            SyscallNumber::TerminateProcess,
             leaf_pid as u64,
             ROOT_EXIT_CODE as u64,
             INVALID_CHILD_POLICY,
@@ -83,7 +83,13 @@ fn run_policy_checks(leaf_pid: u32) {
     );
 
     // rejected before the exit, so the call returns
-    let exit_ret = unsafe { syscall2(SYS_EXIT, ROOT_EXIT_CODE as u64, INVALID_CHILD_POLICY) };
+    let exit_ret = unsafe {
+        syscall2(
+            SyscallNumber::Exit,
+            ROOT_EXIT_CODE as u64,
+            INVALID_CHILD_POLICY,
+        )
+    };
     check(
         "exit with an invalid child policy",
         is_error(exit_ret, SyscallError::INVALID_ARGUMENT),

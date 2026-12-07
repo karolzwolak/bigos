@@ -10,52 +10,68 @@ use spin::Mutex;
 use x86_64::structures::paging::PageTableFlags;
 
 pub mod channel;
+pub mod fe;
+pub mod fs;
 pub mod gfx;
 pub mod job;
+pub mod shell;
 pub mod terminal;
 
-pub const SYS_CREATE_PROCESS: u64 = 0;
-pub const SYS_TERMINATE_PROCESS: u64 = 1;
-pub const SYS_WRITE: u64 = 2;
-pub const SYS_READ: u64 = 3;
-pub const SYS_GET_LINE: u64 = 4;
-pub const SYS_ALLOCATE: u64 = 5;
-pub const SYS_LIST_PROCESSES: u64 = 6;
-pub const SYS_LOAD_FILE: u64 = 8;
-pub const SYS_UNLOAD_FILE: u64 = 9;
-pub const SYS_CREATE_WINDOW: u64 = 10;
-pub const SYS_DESTROY_WINDOW: u64 = 11;
-pub const SYS_MAP_WINDOW_BUFFER: u64 = 12;
-pub const SYS_PRESENT_WINDOW: u64 = 13;
-pub const SYS_GET_WINDOW_SIZE: u64 = 14;
-pub const SYS_FOCUS_WINDOW: u64 = 15;
-pub const SYS_GET_WINDOW_INFO: u64 = 16;
+#[repr(u64)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyscallNumber {
+    CreateProcess = 0,
+    TerminateProcess,
+    Write,
+    Read,
+    GetLine,
+    Allocate,
+    ListProcesses,
+    WaitProcess,
+    LoadFile,
+    UnloadFile,
 
-pub const SYS_OPEN_FILE: u64 = 20;
-pub const SYS_CLOSE_FILE: u64 = 21;
-pub const SYS_READ_FILE: u64 = 22;
-pub const SYS_WRITE_FILE: u64 = 23;
-pub const SYS_STAT_FILE: u64 = 24;
-pub const SYS_LIST_DIR: u64 = 25;
-pub const SYS_CREATE_FILE: u64 = 26;
-pub const SYS_CREATE_DIR: u64 = 27;
-pub const SYS_DELETE: u64 = 28;
+    CreateWindow,
+    DestroyWindow,
+    MapWindowBuffer,
+    PresentWindow,
+    GetWindowSize,
+    FocusWindow,
+    GetWindowInfo,
 
-pub const SYS_CREATE_CIRCULAR_BUFFER: u64 = 600;
-pub const SYS_CREATE_CHANNEL: u64 = 601;
-pub const SYS_CLOSE_CHANNEL: u64 = 602;
+    OpenFile,
+    CloseFile,
+    ReadFile,
+    WriteFile,
+    StatFile,
+    ListDir,
+    CreateFile,
+    CreateDir,
+    Delete,
+    SetPermissions,
 
-pub const SYS_GET_CPU_INFO: u64 = 970;
+    CreateCircularBuffer,
+    CreateChannel,
+    CloseChannel,
 
-pub const SYS_SLEEP_MS: u64 = 990;
-pub const SYS_WAIT_FOR_INPUT: u64 = 991;
-pub const SYS_FUTEX_WAIT: u64 = 992;
-pub const SYS_FUTEX_WAKE: u64 = 993;
-pub const SYS_GET_HANDOFF_COUNT: u64 = 995;
-pub const SYS_YIELD: u64 = 998;
-pub const SYS_EXIT: u64 = 999;
-pub const SYS_GET_PID: u64 = 997;
-pub const SYS_ECHO: u64 = SYS_GET_PID;
+    SleepMs,
+    WaitForInput,
+    FutexWait,
+    FutexWake,
+
+    GetCpuInfo,
+    Shutdown,
+    GetHandoffCount,
+    GetProcessInfo,
+    GetPID,
+    Yield,
+    Exit,
+}
+
+impl SyscallNumber {
+    pub const LAST_DEFINED_SYSCALL: Self = Self::Exit;
+    pub const ECHO: Self = Self::GetPID;
+}
 
 pub const SYSCALL_NOT_IMPLEMENTED: u64 = 6u64.wrapping_neg();
 
@@ -81,6 +97,37 @@ impl SyscallError {
     pub const TOO_MANY_OPEN_FILES: Self = Self(16);
     pub const INVALID_EXECUTABLE: Self = Self(17);
     pub const SYSCALL_NOT_FOUND: Self = Self(999);
+
+    /// Short lowercase text for messages
+    pub const fn description(self) -> &'static str {
+        match self.0 {
+            1 => "invalid pointer",
+            2 => "permission denied",
+            3 => "out of memory",
+            4 => "no such process",
+            5 => "invalid file descriptor",
+            6 => "not implemented",
+            7 => "invalid argument",
+            8 => "not found",
+            9 => "already exists",
+            10 => "not a directory",
+            11 => "is a directory",
+            12 => "directory not empty",
+            13 => "no space left",
+            14 => "invalid path",
+            15 => "i/o error",
+            16 => "too many open files",
+            17 => "not an executable",
+            999 => "unknown syscall",
+            _ => "unknown error",
+        }
+    }
+}
+
+impl core::fmt::Display for SyscallError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.description())
+    }
 }
 
 // No successful return (address, id, count, packed size) sets the top bit.
@@ -115,6 +162,22 @@ pub const FD_FLAG_WRITE: u8 = 0x02;
 pub const MAX_OPEN_FILES: usize = 32;
 
 pub const FS_NAME_LEN: usize = 16;
+
+bitflags::bitflags! {
+    /// Mirrors the kernel VFS `FileAttributes`
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct FileAttributes: u8 {
+        const READ = 0b00000001;
+        const WRITE = 0b00000010;
+        const EXECUTE = 0b00000100;
+        const HIDDEN = 0b00001000;
+    }
+}
+
+impl FileAttributes {
+    pub const DIR_DEFAULT: Self = Self::READ;
+    pub const PERMISSIONS: Self = Self::READ.union(Self::WRITE).union(Self::EXECUTE);
+}
 
 //NOTE: using a vec to be at least somewhat dynamic with the paths
 pub struct ProgramEntry {
@@ -152,11 +215,15 @@ pub struct DirEntryFlat {
     pub name: [u8; FS_NAME_LEN],
     pub name_len: u8,
     pub is_dir: u8,
-    pub _pad: [u8; 6],
+    /// `FileAttributes` bits
+    pub attributes: u8,
+    pub _pad: [u8; 5],
     pub size: u64,
     pub created_time: u32,
     pub modified_time: u32,
 }
+
+static_assertions::const_assert!(core::mem::size_of::<DirEntryFlat>() == 40);
 
 impl DirEntryFlat {
     pub const fn zeroed() -> Self {
@@ -164,7 +231,8 @@ impl DirEntryFlat {
             name: [0u8; FS_NAME_LEN],
             name_len: 0,
             is_dir: 0,
-            _pad: [0u8; 6],
+            attributes: 0,
+            _pad: [0u8; 5],
             size: 0,
             created_time: 0,
             modified_time: 0,
@@ -174,6 +242,10 @@ impl DirEntryFlat {
     pub fn name_str(&self) -> &str {
         let len = self.name_len as usize;
         core::str::from_utf8(&self.name[..len]).unwrap_or("")
+    }
+
+    pub fn attributes(&self) -> FileAttributes {
+        FileAttributes::from_bits_truncate(self.attributes)
     }
 }
 
@@ -200,10 +272,15 @@ pub struct StatFlat {
     pub name: [u8; FS_NAME_LEN],
     pub name_len: u8,
     pub is_dir: u8,
+    /// `FileAttributes` bits
+    pub attributes: u8,
+    pub _pad: [u8; 5],
     pub size: u64,
     pub created_time: u32,
     pub modified_time: u32,
 }
+
+static_assertions::const_assert!(core::mem::size_of::<StatFlat>() == 40);
 
 impl CircularBufferInfo {
     pub const fn zeroed() -> Self {
@@ -221,6 +298,8 @@ impl StatFlat {
             name: [0u8; FS_NAME_LEN],
             name_len: 0,
             is_dir: 0,
+            attributes: 0,
+            _pad: [0u8; 5],
             size: 0,
             created_time: 0,
             modified_time: 0,
@@ -230,6 +309,10 @@ impl StatFlat {
     pub fn name_str(&self) -> &str {
         let len = self.name_len as usize;
         core::str::from_utf8(&self.name[..len]).unwrap_or("")
+    }
+
+    pub fn attributes(&self) -> FileAttributes {
+        FileAttributes::from_bits_truncate(self.attributes)
     }
 }
 
@@ -277,13 +360,21 @@ impl CpuInfoFlat {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall6(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64) -> u64 {
+pub unsafe fn syscall6(
+    num: SyscallNumber,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    a4: u64,
+    a5: u64,
+    a6: u64,
+) -> u64 {
     let ret: u64;
     unsafe {
         core::arch::asm!(
             "mov r10, rcx",
             "syscall",
-            inout("rax") num => ret,
+            inout("rax") num as u64 => ret,
             in("rdi") a1,
             in("rsi") a2,
             in("rdx") a3,
@@ -304,7 +395,7 @@ pub unsafe fn syscall6(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall1(num: u64, a1: u64) -> u64 {
+pub unsafe fn syscall1(num: SyscallNumber, a1: u64) -> u64 {
     unsafe { syscall6(num, a1, 0, 0, 0, 0, 0) }
 }
 
@@ -313,7 +404,7 @@ pub unsafe fn syscall1(num: u64, a1: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall2(num: u64, a1: u64, a2: u64) -> u64 {
+pub unsafe fn syscall2(num: SyscallNumber, a1: u64, a2: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, 0, 0, 0, 0) }
 }
 
@@ -322,7 +413,7 @@ pub unsafe fn syscall2(num: u64, a1: u64, a2: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall3(num: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+pub unsafe fn syscall3(num: SyscallNumber, a1: u64, a2: u64, a3: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, 0, 0, 0) }
 }
 
@@ -331,7 +422,7 @@ pub unsafe fn syscall3(num: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall4(num: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
+pub unsafe fn syscall4(num: SyscallNumber, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, a4, 0, 0) }
 }
 
@@ -340,7 +431,7 @@ pub unsafe fn syscall4(num: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> u64 {
 /// `num` and the arguments must form a valid call of that syscall, and every
 /// pointer among them must be valid for the accesses the syscall makes.
 #[inline(always)]
-pub unsafe fn syscall5(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
+pub unsafe fn syscall5(num: SyscallNumber, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) -> u64 {
     unsafe { syscall6(num, a1, a2, a3, a4, a5, 0) }
 }
 
@@ -349,7 +440,7 @@ pub unsafe fn syscall5(num: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64) ->
 /// `buf` must be valid for reads of `count` bytes.
 #[inline(always)]
 pub unsafe fn sys_write(fd: u64, buf: *const u8, count: usize) -> i64 {
-    unsafe { syscall3(SYS_WRITE, fd, buf as u64, count as u64) as i64 }
+    unsafe { syscall3(SyscallNumber::Write, fd, buf as u64, count as u64) as i64 }
 }
 
 /// Exits and kills every child
@@ -360,8 +451,8 @@ pub fn sys_exit(code: i32) -> ! {
 
 #[inline(always)]
 pub fn sys_exit_with_policy(code: i32, child_policy: ChildPolicy) -> ! {
-    unsafe { syscall2(SYS_EXIT, code as u64, child_policy as u64) };
-    unreachable!("SYS_EXIT returned")
+    unsafe { syscall2(SyscallNumber::Exit, code as u64, child_policy as u64) };
+    unreachable!("SyscallNumber::Exit returned")
 }
 
 /// Allowed on itself and on its own children, never on bigproc
@@ -373,7 +464,7 @@ pub fn sys_terminate_process(
 ) -> Result<(), SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_TERMINATE_PROCESS,
+            SyscallNumber::TerminateProcess,
             pid as u64,
             exit_code as u64,
             child_policy as u64,
@@ -385,19 +476,19 @@ pub fn sys_terminate_process(
 
 #[inline(always)]
 pub fn sys_yield() {
-    unsafe { syscall1(SYS_YIELD, 0) };
+    unsafe { syscall1(SyscallNumber::Yield, 0) };
 }
 
 /// Blocks the calling process for at least `duration_ms`, it uses no cpu meanwhile
 #[inline(always)]
 pub fn sys_sleep_ms(duration_ms: u64) {
-    unsafe { syscall1(SYS_SLEEP_MS, duration_ms) };
+    unsafe { syscall1(SyscallNumber::SleepMs, duration_ms) };
 }
 
 /// Blocks until one of the windows of the calling process has an input event waiting
 #[inline(always)]
 pub fn sys_wait_for_input() {
-    unsafe { syscall1(SYS_WAIT_FOR_INPUT, 0) };
+    unsafe { syscall1(SyscallNumber::WaitForInput, 0) };
 }
 
 /// Blocks while `*word == expected`, returns when a FutexWake happened and the word differs
@@ -407,35 +498,35 @@ pub fn sys_wait_for_input() {
 /// `word` must be valid for reads.
 #[inline(always)]
 pub unsafe fn sys_futex_wait(word: *const u32, expected: u32) {
-    unsafe { syscall2(SYS_FUTEX_WAIT, word as u64, expected as u64) };
+    unsafe { syscall2(SyscallNumber::FutexWait, word as u64, expected as u64) };
 }
 
 #[inline(always)]
 pub fn sys_futex_wake() {
-    unsafe { syscall1(SYS_FUTEX_WAKE, 0) };
+    unsafe { syscall1(SyscallNumber::FutexWake, 0) };
 }
 
 #[inline(always)]
 pub fn sys_get_pid() -> usize {
-    unsafe { syscall1(SYS_GET_PID, 0) as usize }
+    unsafe { syscall1(SyscallNumber::GetPID, 0) as usize }
 }
 
-/// Returns how many runs of the calling task began right after another task ran on that
+/// Returns how many runs of the calling thread began right after another thread ran on that
 /// core, a growing count proves its registers and fpu state went through the save areas
 #[inline(always)]
 pub fn sys_get_handoff_count() -> u64 {
-    unsafe { syscall1(SYS_GET_HANDOFF_COUNT, 0) }
+    unsafe { syscall1(SyscallNumber::GetHandoffCount, 0) }
 }
 
 #[inline(always)]
 pub fn sys_echo(val: u64) -> u64 {
-    unsafe { syscall1(SYS_ECHO, val) }
+    unsafe { syscall1(SyscallNumber::ECHO, val) }
 }
 
 /// Returns the base address of the allocated region.
 #[inline(always)]
 pub fn sys_allocate(size: usize) -> Result<u64, SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_ALLOCATE, size as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::Allocate, size as u64) })
 }
 
 /// Mirrors the kernel limits of CreateProcess
@@ -538,7 +629,12 @@ impl<'a> ProcessCreateInfo<'a> {
 /// Starts a child process, returns its pid
 #[inline(always)]
 pub fn sys_create_process(info: &ProcessCreateInfo) -> Result<u32, SyscallError> {
-    let ret = unsafe { syscall1(SYS_CREATE_PROCESS, info as *const ProcessCreateInfo as u64) };
+    let ret = unsafe {
+        syscall1(
+            SyscallNumber::CreateProcess,
+            info as *const ProcessCreateInfo as u64,
+        )
+    };
 
     syscall_ret_check(ret).map(|pid| pid as u32)
 }
@@ -583,7 +679,7 @@ pub fn sys_list_processes(
     let byte_len = core::mem::size_of_val(out_entries);
     let ret = unsafe {
         syscall3(
-            SYS_LIST_PROCESSES,
+            SyscallNumber::ListProcesses,
             out_entries.as_mut_ptr() as u64,
             byte_len as u64,
             start_index as u64,
@@ -591,6 +687,133 @@ pub fn sys_list_processes(
     };
 
     syscall_ret_check(ret).map(|n| n as usize)
+}
+
+/// Blocks until the child exits, then removes it from the process list
+/// returns the exit code of the child
+#[inline(always)]
+pub fn sys_wait_process(pid: u32) -> Result<i32, SyscallError> {
+    let ret = unsafe { syscall1(SyscallNumber::WaitProcess, pid as u64) };
+
+    syscall_ret_check(ret).map(|exit_code| exit_code as u32 as i32)
+}
+
+/// Mirrors the kernel's `ProcessRunState`
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessRunState {
+    Ready = 0,
+    Running = 1,
+    Blocked = 2,
+    Terminated = 3,
+}
+
+impl ProcessRunState {
+    pub const fn from_raw(raw: u8) -> Self {
+        debug_assert!(raw <= ProcessRunState::Terminated as u8);
+
+        match raw {
+            0 => ProcessRunState::Ready,
+            1 => ProcessRunState::Running,
+            2 => ProcessRunState::Blocked,
+            _ => ProcessRunState::Terminated,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            ProcessRunState::Ready => "ready",
+            ProcessRunState::Running => "running",
+            ProcessRunState::Blocked => "blocked",
+            ProcessRunState::Terminated => "terminated",
+        }
+    }
+}
+
+/// Mirrors the kernel's `PROCESS_NO_CORE_ASSIGNED`
+pub const PROCESS_NO_CORE_ASSIGNED: u8 = u8::MAX;
+/// Mirrors the kernel's `NO_PARENT_PID`
+pub const NO_PARENT_PID: u64 = u64::MAX;
+
+/// layout shared with the kernel's `ProcessDetailsFlat`
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ProcessDetailsFlat {
+    pub pid: u64,
+    pub parent_pid: u64,
+    /// sum of every mapped user region, shared mappings included
+    pub mapped_bytes: u64,
+    /// ProcessRunState
+    pub run_state: u8,
+    pub priority: u8,
+    pub assigned_core: u8,
+    pub name_len: u8,
+    pub exit_code: i32,
+    pub child_count: u32,
+    pub open_fd_count: u32,
+    pub channel_count: u32,
+    pub stdout_write_syscall_count: u32,
+    pub core_migration_count: u32,
+    pub handoff_count: u32,
+    pub name: [u8; MAX_PROCESS_NAME_LEN],
+}
+
+static_assertions::const_assert!(core::mem::size_of::<ProcessDetailsFlat>() == 88);
+
+impl ProcessDetailsFlat {
+    pub const EMPTY: Self = Self {
+        pid: 0,
+        parent_pid: 0,
+        mapped_bytes: 0,
+        run_state: ProcessRunState::Ready as u8,
+        priority: 0,
+        assigned_core: PROCESS_NO_CORE_ASSIGNED,
+        name_len: 0,
+        exit_code: 0,
+        child_count: 0,
+        open_fd_count: 0,
+        channel_count: 0,
+        stdout_write_syscall_count: 0,
+        core_migration_count: 0,
+        handoff_count: 0,
+        name: [0; MAX_PROCESS_NAME_LEN],
+    };
+
+    pub fn name(&self) -> &str {
+        let name_len = min(self.name_len as usize, MAX_PROCESS_NAME_LEN);
+        core::str::from_utf8(&self.name[..name_len]).unwrap_or("?")
+    }
+
+    pub const fn run_state(&self) -> ProcessRunState {
+        ProcessRunState::from_raw(self.run_state)
+    }
+}
+
+#[inline(always)]
+pub fn sys_get_process_info(
+    pid: usize,
+    out_details: &mut ProcessDetailsFlat,
+) -> Result<(), SyscallError> {
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::GetProcessInfo,
+            pid as u64,
+            out_details as *mut ProcessDetailsFlat as u64,
+            core::mem::size_of::<ProcessDetailsFlat>() as u64,
+        )
+    };
+
+    syscall_ret_check(ret).map(|_| ())
+}
+
+#[inline(always)]
+pub fn sys_shutdown() -> SyscallError {
+    let ret = unsafe { syscall1(SyscallNumber::Shutdown, 0) };
+
+    match syscall_ret_check(ret) {
+        Ok(_) => SyscallError::IO_ERROR,
+        Err(error) => error,
+    }
 }
 
 /// One argument as the kernel lays it out on the stack, the string excludes its NUL
@@ -653,7 +876,7 @@ impl Args {
 pub fn sys_create_window(width: u32, height: u32, x: i32, y: i32) -> Result<u32, SyscallError> {
     let ret = unsafe {
         syscall6(
-            SYS_CREATE_WINDOW,
+            SyscallNumber::CreateWindow,
             width as u64,
             height as u64,
             x as u64,
@@ -671,40 +894,36 @@ pub fn sys_create_window(width: u32, height: u32, x: i32, y: i32) -> Result<u32,
 /// them.
 #[inline(always)]
 pub unsafe fn sys_destroy_window(window_id: u32) {
-    unsafe { syscall1(SYS_DESTROY_WINDOW, window_id as u64) };
+    unsafe { syscall1(SyscallNumber::DestroyWindow, window_id as u64) };
 }
 
 /// Map the back buffer of a kernel window into this process's address space.
 /// Returns a pointer to the first pixel (XRGB8888 u32 array).
 #[inline(always)]
 pub fn sys_map_window_buffer(window_id: u32) -> Result<*mut u32, SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_MAP_WINDOW_BUFFER, window_id as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::MapWindowBuffer, window_id as u64) })
         .map(|addr| addr as *mut u32)
 }
 
-/// Signal the kernel that the back buffer is ready to be presented.
+/// Signal the kernel that the back buffer is ready to be presented
+/// Returns once the compositor swapped it in, the other buffer is then the back buffer
 #[inline(always)]
 pub fn sys_present_window(window_id: u32) {
-    unsafe { syscall1(SYS_PRESENT_WINDOW, window_id as u64) };
+    unsafe { syscall1(SyscallNumber::PresentWindow, window_id as u64) };
 }
 
 /// Returns (width, height) of the window.
 #[inline(always)]
 pub fn sys_get_window_size(window_id: u32) -> Result<(u32, u32), SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_GET_WINDOW_SIZE, window_id as u64) })
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::GetWindowSize, window_id as u64) })
         .map(|packed| ((packed >> 32) as u32, (packed & 0xFFFF_FFFF) as u32))
 }
 
-// --- Filesystem wrappers ---
-
-/// Open a file by path.
-/// flags: FD_FLAG_READ | FD_FLAG_WRITE
-/// Returns a file descriptor index.
 #[inline(always)]
 pub fn sys_open_file(path: &str, flags: u8) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_OPEN_FILE,
+            SyscallNumber::OpenFile,
             path.as_ptr() as u64,
             path.len() as u64,
             flags as u64,
@@ -713,14 +932,13 @@ pub fn sys_open_file(path: &str, flags: u8) -> Result<usize, SyscallError> {
     syscall_ret_check(ret).map(|n| n as usize)
 }
 
-/// Close a file descriptor
 #[inline(always)]
 pub fn sys_close_file(fd: usize) -> Result<(), SyscallError> {
-    syscall_ret_check(unsafe { syscall1(SYS_CLOSE_FILE, fd as u64) }).map(|_| ())
+    syscall_ret_check(unsafe { syscall1(SyscallNumber::CloseFile, fd as u64) }).map(|_| ())
 }
 
-/// Reads up to buf.len() bytes from an open fd starting at offset_bytes, the kernel keeps
-/// no position per fd. Returns the number of bytes read, 0 at the end of the file
+/// Reads up to buf.len() bytes from an open fd starting at offset_bytes,
+/// Returns the number of bytes read
 #[inline(always)]
 pub fn sys_read_file_at(
     fd: usize,
@@ -729,7 +947,7 @@ pub fn sys_read_file_at(
 ) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall4(
-            SYS_READ_FILE,
+            SyscallNumber::ReadFile,
             fd as u64,
             offset_bytes as u64,
             buf.as_mut_ptr() as u64,
@@ -739,13 +957,13 @@ pub fn sys_read_file_at(
     syscall_ret_check(ret).map(|n| n as usize)
 }
 
-/// Writes buf to an open fd starting at offset_bytes, which may be at most the file size
+/// Writes buf to an open fd starting at offset_bytes
 /// Returns the number of bytes written
 #[inline(always)]
 pub fn sys_write_file(fd: usize, offset_bytes: usize, buf: &[u8]) -> Result<usize, SyscallError> {
     let ret = unsafe {
         syscall4(
-            SYS_WRITE_FILE,
+            SyscallNumber::WriteFile,
             fd as u64,
             offset_bytes as u64,
             buf.as_ptr() as u64,
@@ -755,7 +973,6 @@ pub fn sys_write_file(fd: usize, offset_bytes: usize, buf: &[u8]) -> Result<usiz
     syscall_ret_check(ret).map(|n| n as usize)
 }
 
-/// An open file with a position kept in userspace, closed on drop
 pub struct File {
     pub fd: usize,
     pub offset_bytes: usize,
@@ -802,12 +1019,11 @@ impl Drop for File {
     }
 }
 
-/// Stat a path, fills out_stat on success
 #[inline(always)]
 pub fn sys_stat_file(path: &str, out_stat: &mut StatFlat) -> Result<(), SyscallError> {
     let ret = unsafe {
         syscall3(
-            SYS_STAT_FILE,
+            SyscallNumber::StatFile,
             path.as_ptr() as u64,
             path.len() as u64,
             out_stat as *mut StatFlat as u64,
@@ -824,7 +1040,7 @@ pub fn sys_create_circular_buffer(
 ) -> bool {
     let ret = unsafe {
         syscall3(
-            SYS_CREATE_CIRCULAR_BUFFER,
+            SyscallNumber::CreateCircularBuffer,
             size as u64,
             page_flags.bits(),
             out_buffer_info as *mut CircularBufferInfo as u64,
@@ -837,7 +1053,7 @@ pub fn sys_create_circular_buffer(
 pub fn sys_get_window_info(window_id: u32, out_info: &mut WindowInfo) -> bool {
     let ret = unsafe {
         syscall2(
-            SYS_GET_WINDOW_INFO,
+            SyscallNumber::GetWindowInfo,
             window_id as u64,
             out_info as *mut WindowInfo as u64,
         )
@@ -846,7 +1062,7 @@ pub fn sys_get_window_info(window_id: u32, out_info: &mut WindowInfo) -> bool {
 }
 
 /// List the contents of a directory into out_entries, starting at entry start_index.
-/// Returns the number of entries written, fewer than out_entries.len() means the end
+/// Returns the number of entries written
 #[inline(always)]
 pub fn sys_list_dir(
     path: &str,
@@ -856,7 +1072,7 @@ pub fn sys_list_dir(
     let byte_len = core::mem::size_of_val(out_entries);
     let ret = unsafe {
         syscall6(
-            SYS_LIST_DIR,
+            SyscallNumber::ListDir,
             path.as_ptr() as u64,
             path.len() as u64,
             out_entries.as_mut_ptr() as u64,
@@ -868,24 +1084,56 @@ pub fn sys_list_dir(
     syscall_ret_check(ret).map(|n| n as usize)
 }
 
-/// Create a new empty file at the given path
 #[inline(always)]
 pub fn sys_create_file(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_CREATE_FILE, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::CreateFile,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
-/// Create a new directory at the given path
 #[inline(always)]
 pub fn sys_create_dir(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_CREATE_DIR, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::CreateDir,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
-/// Delete a file or directory at the given path
 #[inline(always)]
 pub fn sys_delete(path: &str) -> Result<(), SyscallError> {
-    let ret = unsafe { syscall3(SYS_DELETE, path.as_ptr() as u64, path.len() as u64, 0) };
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::Delete,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            0,
+        )
+    };
+    syscall_ret_check(ret).map(|_| ())
+}
+
+#[inline(always)]
+pub fn sys_set_permissions(path: &str, permissions: FileAttributes) -> Result<(), SyscallError> {
+    debug_assert!(FileAttributes::PERMISSIONS.contains(permissions));
+    let ret = unsafe {
+        syscall3(
+            SyscallNumber::SetPermissions,
+            path.as_ptr() as u64,
+            path.len() as u64,
+            permissions.bits() as u64,
+        )
+    };
     syscall_ret_check(ret).map(|_| ())
 }
 
@@ -893,7 +1141,7 @@ pub fn sys_delete(path: &str) -> Result<(), SyscallError> {
 pub fn sys_get_cpu_info(out_info: &mut CpuInfoFlat) -> bool {
     let ret = unsafe {
         syscall2(
-            SYS_GET_CPU_INFO,
+            SyscallNumber::GetCpuInfo,
             out_info as *mut CpuInfoFlat as u64,
             core::mem::size_of::<CpuInfoFlat>() as u64,
         )
@@ -1451,278 +1699,146 @@ impl WindowInfo {
 #[derive(Debug, PartialEq, Eq, Copy, Clone, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum KeyCode {
-    // ========= Row 1 (the F-keys) =========
-    /// Top Left of the Keyboard
     Escape,
-    /// Function Key F1
     F1,
-    /// Function Key F2
     F2,
-    /// Function Key F3
     F3,
-    /// Function Key F4
     F4,
-    /// Function Key F5
     F5,
-    /// Function Key F6
     F6,
-    /// Function Key F7
     F7,
-    /// Function Key F8
     F8,
-    /// Function Key F9
     F9,
-    /// Function Key F10
     F10,
-    /// Function Key F11
     F11,
-    /// Function Key F12
     F12,
 
-    /// The Print Screen Key
     PrintScreen,
-    /// The Sys Req key (you get this keycode with Alt + PrintScreen)
     SysRq,
-    /// The Scroll Lock key
     ScrollLock,
-    /// The Pause/Break key
     PauseBreak,
 
-    // ========= Row 2 (the numbers) =========
-    /// Symbol key to the left of `Key1`
     Oem8,
-    /// Number Line, Digit 1
     Key1,
-    /// Number Line, Digit 2
     Key2,
-    /// Number Line, Digit 3
     Key3,
-    /// Number Line, Digit 4
     Key4,
-    /// Number Line, Digit 5
     Key5,
-    /// Number Line, Digit 6
     Key6,
-    /// Number Line, Digit 7
     Key7,
-    /// Number Line, Digit 8
     Key8,
-    /// Number Line, Digit 9
     Key9,
-    /// Number Line, Digit 0
     Key0,
-    /// US Minus/Underscore Key (right of 'Key0')
     OemMinus,
-    /// US Equals/Plus Key (right of 'OemMinus')
     OemPlus,
-    /// Backspace
     Backspace,
 
-    /// Top Left of the Extended Block
     Insert,
-    /// Top Middle of the Extended Block
     Home,
-    /// Top Right of the Extended Block
     PageUp,
 
-    /// The Num Lock key
     NumpadLock,
-    /// The Numpad Divide (or Slash) key
     NumpadDivide,
-    /// The Numpad Multiple (or Star) key
     NumpadMultiply,
-    /// The Numpad Subtract (or Minus) key
     NumpadSubtract,
 
-    // ========= Row 3 (QWERTY) =========
-    /// The Tab Key
     Tab,
-    /// Letters, Top Row #1
     Q,
-    /// Letters, Top Row #2
     W,
-    /// Letters, Top Row #3
     E,
-    /// Letters, Top Row #4
     R,
-    /// Letters, Top Row #5
     T,
-    /// Letters, Top Row #6
     Y,
-    /// Letters, Top Row #7
     U,
-    /// Letters, Top Row #8
     I,
-    /// Letters, Top Row #9
     O,
-    /// Letters, Top Row #10
     P,
-    /// US ANSI Left-Square-Bracket key
     Oem4,
-    /// US ANSI Right-Square-Bracket key
     Oem6,
-    /// US ANSI Backslash Key / UK ISO Backslash Key
     Oem5,
-    /// The UK/ISO Hash/Tilde key (ISO layout only)
     Oem7,
 
-    /// The Delete key - bottom Left of the Extended Block
     Delete,
-    /// The End key - bottom Middle of the Extended Block
     End,
-    /// The Page Down key - -bottom Right of the Extended Block
     PageDown,
 
-    /// The Numpad 7/Home key
     Numpad7,
-    /// The Numpad 8/Up Arrow key
     Numpad8,
-    /// The Numpad 9/Page Up key
     Numpad9,
-    /// The Numpad Add/Plus key
     NumpadAdd,
 
-    // ========= Row 4 (ASDF) =========
-    /// Caps Lock
     CapsLock,
-    /// Letters, Middle Row #1
     A,
-    /// Letters, Middle Row #2
     S,
-    /// Letters, Middle Row #3
     D,
-    /// Letters, Middle Row #4
     F,
-    /// Letters, Middle Row #5
     G,
-    /// Letters, Middle Row #6
     H,
-    /// Letters, Middle Row #7
     J,
-    /// Letters, Middle Row #8
     K,
-    /// Letters, Middle Row #9
     L,
-    /// The US ANSI Semicolon/Colon key
     Oem1,
-    /// The US ANSI Single-Quote/At key
     Oem3,
 
-    /// The Return Key
     Return,
 
-    /// The Numpad 4/Left Arrow key
     Numpad4,
-    /// The Numpad 5 Key
     Numpad5,
-    /// The Numpad 6/Right Arrow key
     Numpad6,
 
-    // ========= Row 5 (ZXCV) =========
-    /// Left Shift
     LShift,
-    /// Letters, Bottom Row #1
     Z,
-    /// Letters, Bottom Row #2
     X,
-    /// Letters, Bottom Row #3
     C,
-    /// Letters, Bottom Row #4
     V,
-    /// Letters, Bottom Row #5
     B,
-    /// Letters, Bottom Row #6
     N,
-    /// Letters, Bottom Row #7
     M,
-    /// US ANSI `,<` key
     OemComma,
-    /// US ANSI `.>` Key
     OemPeriod,
-    /// US ANSI `/?` Key
     Oem2,
-    /// Right Shift
     RShift,
 
-    /// The up-arrow in the inverted-T
     ArrowUp,
 
-    /// Numpad 1/End Key
     Numpad1,
-    /// Numpad 2/Arrow Down Key
     Numpad2,
-    /// Numpad 3/Page Down Key
     Numpad3,
-    /// Numpad Enter
     NumpadEnter,
 
-    // ========= Row 6 (modifers and space bar) =========
-    /// The left-hand Control key
     LControl,
-    /// The left-hand 'Windows' key
     LWin,
-    /// The left-hand Alt key
     LAlt,
-    /// The Space Bar
     Spacebar,
-    /// The right-hand AltGr key
     RAltGr,
-    /// The right-hand Win key
     RWin,
-    /// The 'Apps' key (aka 'Menu' or 'Right-Click')
     Apps,
-    /// The right-hand Control key
     RControl,
 
-    /// The left-arrow in the inverted-T
     ArrowLeft,
-    /// The down-arrow in the inverted-T
     ArrowDown,
-    /// The right-arrow in the inverted-T
     ArrowRight,
 
-    /// The Numpad 0/Insert Key
     Numpad0,
-    /// The Numppad Period/Delete Key
     NumpadPeriod,
 
-    // ========= JIS 109-key extra keys =========
-    /// Extra JIS key (0x7B)
     Oem9,
-    /// Extra JIS key (0x79)
     Oem10,
-    /// Extra JIS key (0x70)
     Oem11,
-    /// Extra JIS symbol key (0x73)
     Oem12,
-    /// Extra JIS symbol key (0x7D)
     Oem13,
 
-    // ========= Extra Keys =========
-    /// Multi-media keys - Previous Track
     PrevTrack,
-    /// Multi-media keys - Next Track
     NextTrack,
-    /// Multi-media keys - Volume Mute Toggle
     Mute,
-    /// Multi-media keys - Open Calculator
     Calculator,
-    /// Multi-media keys - Play
     Play,
-    /// Multi-media keys - Stop
     Stop,
-    /// Multi-media keys - Increase Volume
     VolumeDown,
-    /// Multi-media keys - Decrease Volume
     VolumeUp,
-    /// Multi-media keys - Open Browser
     WWWHome,
-    /// Sent when the keyboard boots
     PowerOnTestOk,
-    /// Sent by the keyboard when too many keys are pressed
     TooManyKeys,
-    /// Used as a 'hidden' Right Control Key (Pause = RControl2 + Num Lock)
     RControl2,
-    /// Used as a 'hidden' Right Alt Key (Print Screen = RAlt2 + PrntScr)
     RAlt2,
 }
